@@ -68,22 +68,11 @@ class SyncNetInstance(torch.nn.Module):
         subprocess.run(command, check=True)
 
         # ========== ==========
-        # Load video
+        # List video frames (loaded per batch below)
         # ========== ==========
-
-        images = []
 
         flist = glob.glob(os.path.join(opt.tmp_dir,opt.reference,'*.jpg'))
         flist.sort()
-
-        for fname in flist:
-            images.append(cv2.imread(fname))
-
-        im = numpy.stack(images,axis=3)
-        im = numpy.expand_dims(im,axis=0)
-        im = numpy.transpose(im,(0,3,4,1,2))
-
-        imtv = torch.from_numpy(im.astype(float)).float()
 
         # ========== ==========
         # Load audio
@@ -100,10 +89,10 @@ class SyncNetInstance(torch.nn.Module):
         # Check audio and video input length
         # ========== ==========
 
-        if (float(len(audio))/16000) != (float(len(images))/25) :
-            logger.warning("Audio (%.4fs) and video (%.4fs) lengths are different.",float(len(audio))/16000,float(len(images))/25)
+        if (float(len(audio))/16000) != (float(len(flist))/25) :
+            logger.warning("Audio (%.4fs) and video (%.4fs) lengths are different.",float(len(audio))/16000,float(len(flist))/25)
 
-        min_length = min(len(images),math.floor(len(audio)/640))
+        min_length = min(len(flist),math.floor(len(audio)/640))
 
         # ========== ==========
         # Generate video and audio feats
@@ -116,7 +105,17 @@ class SyncNetInstance(torch.nn.Module):
         tS = time.time()
         for i in range(0,lastframe,opt.batch_size):
 
-            im_batch = [ imtv[:,:,vframe:vframe+5,:,:] for vframe in range(i,min(lastframe,i+opt.batch_size)) ]
+            # Load only the frames this batch needs (batch_size + 4), so memory
+            # does not grow with the length of the video
+            images = [ cv2.imread(fname) for fname in flist[i:min(lastframe,i+opt.batch_size)+4] ]
+
+            im = numpy.stack(images,axis=3)
+            im = numpy.expand_dims(im,axis=0)
+            im = numpy.transpose(im,(0,3,4,1,2))
+
+            imtv = torch.from_numpy(im.astype(float)).float()
+
+            im_batch = [ imtv[:,:,vframe-i:vframe-i+5,:,:] for vframe in range(i,min(lastframe,i+opt.batch_size)) ]
             im_in = torch.cat(im_batch,0)
             im_out  = self.__S__.forward_lip(im_in.to(self.device))
             im_feat.append(im_out.data.cpu())
